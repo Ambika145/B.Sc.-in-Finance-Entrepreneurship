@@ -91,7 +91,9 @@
 
     function scrollFaculty(direction) {
       var amount = getScrollAmount();
-      var nextLeft = Math.round(track.scrollLeft / amount) * amount + direction * amount;
+      // Move a full screen of faculty at a time (one on mobile)
+      var perView = Math.max(1, Math.round(track.clientWidth / amount));
+      var nextLeft = (Math.round(track.scrollLeft / amount) + direction * perView) * amount;
       track.scrollTo({ left: Math.max(0, nextLeft), behavior: 'smooth' });
     }
 
@@ -137,62 +139,66 @@
   }
 
   function initRecognitionDots() {
-    var grid = document.getElementById('recognitionGrid');
+    var track = document.getElementById('recognitionGrid');
     var dotsContainer = document.getElementById('recognitionDots');
-    if (!grid || !dotsContainer) return;
+    if (!track || !dotsContainer) return;
 
-    var cards = Array.prototype.slice.call(grid.querySelectorAll('.rec-card'));
-    var scrollTimer = null;
+    var cards = Array.prototype.slice.call(track.children);
+    var perView = 0;
+    var frame = null;
 
-    function updateDots(index) {
-      var dots = dotsContainer.querySelectorAll('.recognition-dot');
-      Array.prototype.forEach.call(dots, function (dot, i) {
-        var active = i === index;
-        dot.classList.toggle('active', active);
-        dot.setAttribute('aria-selected', active ? 'true' : 'false');
+    // Distance between two neighbouring cards (card width + gap)
+    function getStep() {
+      return cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : track.clientWidth;
+    }
+
+    function getPage() {
+      var last = dotsContainer.children.length - 1;
+      var maxScroll = track.scrollWidth - track.clientWidth;
+      if (track.scrollLeft >= maxScroll - 4) return Math.max(0, last);
+      return Math.min(last, Math.round(track.scrollLeft / (getStep() * perView)));
+    }
+
+    function updateDots() {
+      var page = getPage();
+      Array.prototype.forEach.call(dotsContainer.children, function (dot, i) {
+        dot.classList.toggle('active', i === page);
+        dot.setAttribute('aria-current', i === page ? 'true' : 'false');
       });
     }
 
-    function scrollToCard(index) {
-      var card = cards[index];
-      if (!card) return;
-      grid.scrollTo({ left: card.offsetLeft, behavior: 'smooth' });
-      updateDots(index);
-    }
-
-    function getNearestIndex() {
-      var left = grid.scrollLeft;
-      var nearest = 0;
-      var minDist = Infinity;
-      cards.forEach(function (card, i) {
-        var dist = Math.abs(card.offsetLeft - left);
-        if (dist < minDist) {
-          minDist = dist;
-          nearest = i;
+    // One dot per screenful; rebuilt only when the number of visible cards changes
+    function build() {
+      var visible = Math.max(1, Math.round(track.clientWidth / getStep()));
+      if (visible !== perView) {
+        perView = visible;
+        var pages = Math.ceil(cards.length / perView);
+        dotsContainer.innerHTML = '';
+        dotsContainer.hidden = pages < 2;
+        for (var i = 0; i < pages; i++) {
+          var dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'recognition-dot';
+          dot.setAttribute('aria-label', 'Go to recognitions slide ' + (i + 1) + ' of ' + pages);
+          dot.addEventListener('click', function (page) {
+            track.scrollTo({ left: page * perView * getStep(), behavior: 'smooth' });
+          }.bind(null, i));
+          dotsContainer.appendChild(dot);
         }
-      });
-      return nearest;
+      }
+      updateDots();
     }
 
-    dotsContainer.innerHTML = '';
-    cards.forEach(function (_, i) {
-      var dot = document.createElement('button');
-      dot.type = 'button';
-      dot.className = 'recognition-dot' + (i === 0 ? ' active' : '');
-      dot.setAttribute('aria-label', 'Go to recognition ' + (i + 1));
-      dot.addEventListener('click', function () { scrollToCard(i); });
-      dotsContainer.appendChild(dot);
-    });
-
-    grid.addEventListener('scroll', function () {
-      clearTimeout(scrollTimer);
-      scrollTimer = setTimeout(function () { updateDots(getNearestIndex()); }, 60);
+    track.addEventListener('scroll', function () {
+      if (frame) return;
+      frame = requestAnimationFrame(function () { frame = null; updateDots(); });
     }, { passive: true });
+    window.addEventListener('resize', build);
+    build();
   }
 
   function initTuitionTabs() {
     var panel = document.getElementById('tuitionPanel');
-    var panelBg = document.getElementById('tuitionPanelBg');
     var tabButtons = document.querySelectorAll('.tuition-tab');
     var tabPanels = document.querySelectorAll('.tuition-tab-panel');
     if (!tabButtons.length || !tabPanels.length) return;
@@ -202,9 +208,6 @@
       if (panel) {
         panel.classList.toggle('tuition-panel--fees', isFees);
         panel.classList.toggle('tuition-panel--eligibility', !isFees);
-      }
-      if (panelBg) {
-        panelBg.src = isFees ? 'assets/tuition-fees-bg.png?v=2' : 'assets/tuition-eligibility-bg.png';
       }
       Array.prototype.forEach.call(tabButtons, function (button) {
         var active = button.getAttribute('data-tab') === tabName;
